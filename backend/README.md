@@ -46,7 +46,9 @@ backend/
 │       ├── incidents/                # Incident management lifecycle
 │       ├── media/                    # S3 pre-signed URL generation and confirmation
 │       ├── notifications/            # Amazon SNS publish service
-│       └── health/                   # /api/v1/health, /deep, and /simulate-fail
+│       ├── health/                   # /api/v1/health, /deep, and /simulate-fail
+│       └── setup/                    # /api/v1/setup public database seeding & bootstrapping
+├── seed_assets/                      # Authentic civic incident photography & metadata
 ├── test/                             # Unit and E2E test suites
 ├── Dockerfile                        # Multi-stage production build (Node 20 Alpine)
 ├── tsconfig.json                     # TypeScript configuration
@@ -108,8 +110,11 @@ npm run typeorm:migration:run
 # 4. Start local development server with hot-reload
 npm run start:dev
 
-# 5. Access the API
+# 5. Access the API health check
 curl localhost:4000/api/v1/health
+
+# 6. Bootstrap and seed the database with authentic municipal data
+curl -X POST localhost:4000/api/v1/setup
 ```
 
 ---
@@ -434,6 +439,91 @@ curl localhost:4000/api/v1/health
 
 ---
 
+### 5.6 Database Setup & Seeding (`/api/v1/setup`)
+
+A public database initialization and seeding module that directly provisions the database and AWS S3 media storage from inside the application process (bypassing the need for external database tunnels or bastion hosts).
+
+#### `GET /api/v1/setup`
+
+- **Description:** Returns the current database setup state, entity counts, seed status, and the report count for the target repeat-incident cluster.
+- **Access:** Public
+
+**Success Response (200 OK):**
+
+```json
+{
+  "status": "READY",
+  "counts": {
+    "users": 21,
+    "incidents": 26,
+    "photos": 26,
+    "notes": 41
+  },
+  "isSeeded": true,
+  "targetCluster": {
+    "streetAddress": "Avenue Habib Bourguiba, Ariana",
+    "currentReportCount": 9,
+    "primaryReportNumber": 1001,
+    "autoAlertStatus": "9/10 reports accumulated (1 more report will trigger alert)"
+  },
+  "instructions": "Call POST /api/v1/setup (or /api/v1/setup?clean=true) to seed the database with authentic Ariana municipal data."
+}
+```
+
+#### `POST /api/v1/setup` (or `POST /api/v1/setup/seed`)
+
+- **Description:** Bootstraps and seeds the database with authentic municipal records for Ariana, Tunisia.
+- **Query Parameters:** `clean=true` (optional, wipes existing incidents, photos, and notes before re-seeding).
+- **Access:** Public
+
+**Seeded Data Overview:**
+- **21 User Accounts (Common Password: `"password"`):**
+  - **1 Admin:** `admin@fixmycity.local`
+  - **4 Agents:** `agent@fixmycity.local`, `k.jlassi@ariana.gov.example`, `i.chaabane@ariana.gov.example`, `s.benromdhane@ariana.gov.example`
+  - **4 Technicians:** `technician@fixmycity.local`, `s.mejri@ariana.gov.example`, `w.trabelsi@ariana.gov.example`, `m.haddad@ariana.gov.example`
+  - **12 Citizens:** `medali.bouzidi@fixmycity.local`, `sarra.mejaouel@fixmycity.local`, `citizen@fixmycity.local`, etc.
+- **26 Incidents Across 6 Categories:**
+  - `ROADS`, `LIGHTING`, `WATER`, `WASTE`, `GREENERY`, `OTHER`
+  - All 18 real image assets under `seed_assets/` uploaded to AWS S3 (when bucket is available) and linked via `IncidentPhoto`.
+- **Target 9-Report Incident Cluster (Testing 10th-Report Auto-Alert):**
+  - 9 distinct citizen reports seeded for the critical road crater on **Avenue Habib Bourguiba, Ariana** (Reports #1001 through #1009).
+  - Submitting the 10th report on this street via the frontend triggers the **High-Density Street Warning banner** and backend SNS alert.
+
+**Success Response (200 OK):**
+
+```json
+{
+  "success": true,
+  "message": "FixMyCity database seeded successfully with authentic municipal records",
+  "summary": {
+    "usersCount": 21,
+    "incidentsCount": 26,
+    "commonPassword": "password"
+  },
+  "targetIncidentCluster": {
+    "streetAddress": "Avenue Habib Bourguiba, Ariana",
+    "primaryReportNumber": 1001,
+    "primaryCode": "INC-ROADS-001-R01",
+    "title": "Critical deep road crater damaging vehicle axles near pharmacy",
+    "currentReportsOnStreet": 9,
+    "clusterReports": [
+      { "code": "INC-ROADS-001-R01", "reportNumber": 1001, "reporter": "medali.bouzidi@fixmycity.local" },
+      { "code": "INC-ROADS-001-R02", "reportNumber": 1002, "reporter": "sarra.mejaouel@fixmycity.local" },
+      { "code": "INC-ROADS-001-R03", "reportNumber": 1003, "reporter": "imen.benamor@fixmycity.local" },
+      { "code": "INC-ROADS-001-R04", "reportNumber": 1004, "reporter": "salma.kochtben@fixmycity.local" },
+      { "code": "INC-ROADS-001-R05", "reportNumber": 1005, "reporter": "citizen@fixmycity.local" },
+      { "code": "INC-ROADS-001-R06", "reportNumber": 1006, "reporter": "amine.khelifi@fixmycity.local" },
+      { "code": "INC-ROADS-001-R07", "reportNumber": 1007, "reporter": "yassine.mansouri@fixmycity.local" },
+      { "code": "INC-ROADS-001-R08", "reportNumber": 1008, "reporter": "nour.driss@fixmycity.local" },
+      { "code": "INC-ROADS-001-R09", "reportNumber": 1009, "reporter": "khalil.ayari@fixmycity.local" }
+    ],
+    "testingAutoAlert": "There are currently 9 reports on Avenue Habib Bourguiba, Ariana. Submitting a 10th report on this street via the web application tests the high-density threshold and triggers the alert!"
+  }
+}
+```
+
+---
+
 ## 6. Role-Based Access Control Summary
 
 | Endpoint | HTTP Method | Allowed Roles | Description |
@@ -441,6 +531,9 @@ curl localhost:4000/api/v1/health
 | `/api/v1/health` | GET | Public | Primary ALB Target Group health check |
 | `/api/v1/health/deep` | GET | Public | DB and S3 availability check |
 | `/api/v1/health/simulate-fail` | POST | Internal / Admin | Chaos mode toggle |
+| `/api/v1/setup` | GET | Public | Inspect database seed state and entity counts |
+| `/api/v1/setup` | POST | Public | Seed database with authentic municipal data |
+| `/api/v1/setup/seed` | POST | Public | Alias to trigger database seeding |
 | `/api/v1/auth/register` | POST | Public | Account creation |
 | `/api/v1/auth/login` | POST | Public | Credential validation & token issue |
 | `/api/v1/incidents` | POST | CITIZEN, ADMIN | Submit incident report |
@@ -463,17 +556,24 @@ curl localhost:4000/api/v1/health
 ```dockerfile
 FROM node:20-alpine AS builder
 WORKDIR /app
+RUN apk add --no-cache python3 make g++
 COPY package*.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
+RUN npm prune --omit=dev && npm cache clean --force
 
 FROM node:20-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
-COPY package*.json ./
-RUN npm ci --only=production
-COPY --from=builder /app/dist ./dist
+ENV PORT=4000
+RUN apk add --no-cache dumb-init wget
+RUN addgroup -g 1001 -S nodejs && adduser -S nestjs -u 1001 -G nodejs
+COPY --from=builder --chown=nestjs:nodejs /app/node_modules ./node_modules
+COPY --from=builder --chown=nestjs:nodejs /app/dist ./dist
+COPY --from=builder --chown=nestjs:nodejs /app/package.json ./package.json
+COPY --from=builder --chown=nestjs:nodejs /app/seed_assets ./seed_assets
+USER nestjs
 EXPOSE 4000
 CMD ["node", "dist/main.js"]
 ```
